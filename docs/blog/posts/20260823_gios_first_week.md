@@ -709,7 +709,7 @@ Two test frameworks are suggested: munit and cmocka. A quick google search summa
 
 I compiled a simple cmocka test harness to test my environment.
 
-## An Introduction to Programming with Threads
+## An Introduction to Programming with Threads - Andrew D. Birrell
 
 [Source](https://s3.amazonaws.com/content.udacity-data.com/courses/ud923/references/ud923-birrell-paper.pdf)
 
@@ -797,23 +797,166 @@ A facility is a construct containing multiple threads accessing some shared reso
         - the tradeoff to this technique is that the locking is more complicated and you are likelier to have unsynchronzied access to shared data. but it is faster if executed correctly
     - having a program deadlock is preferable to having it provide the wrong answer
 - poor performance through lock conflicts
-    - 
+    - when a thread is holding a mutex, it is potentially stopping another thread from making progress (the other thread would be blocked on the mutex)
+    - on a multi-processor machine, threads don't have access to the entire machine, meaning a stopped thread can cause the processor to go idle
+    - to solve this, you must design mutexes such that lock conflicts are rare events
+        - the best way to reduce conflicts is to lock mutexes at a finer granularity, but this introduces more complexity. this is the tradeoff inherent in concurrent computation
+    - an example where locking granularity is important: mutating a list of open buffered files
+        - a simple strategy to protect the files is to lock the mutex for all operations (open, close, read, write, etc.). however, this restricts operations to one buffered file at a time, which is not optimal
+        - instead, a mutex can be placed on the list of buffered files, so only one thread can access a file at a time - preventing open conflicts. 
+        - another mutex can be placed on the file itself when reading/writing/appending
+    - an instance where granular mutexes may not protect the data is when some immutable fields are packed into a record such that the individual field is not accessible by atomic operations on the computer's memory. in this situation, the mutex protecting this unaddressable field is useless, because nothing can access the field directly.
+    - the scheduler, which is part of the operating system, decides what which non-blocked threads are given a processor to run on. this can be decided by the programmer or computed by the scheduler, fixed or dynamic. lock conflicts can prevent high-priority threads from running at all, despite the fact that its high priority is more urgent than the threads actually running. 
+        - just because a thread locks a mutex, doesn't mean it's always running. 
+        - An example: given threads A, B, and C in order of descending priority. thread C is running and has a lock on a mutex. Then thread B wakes up and pre-empts C, so now B is running through a long calcuation. thread A wakes up and wants to lock the mutex that C is holding, but it is blocked. so it has to wait for B to finish, then C to finish, then C to unlock, before it can lock the mutex. this is despite it having the highest priority 
+            - one convenient way to deal with this is to raise the priority of C before locking the mutex. But this requires planning/knowing what higher priority threads might supersede it
 - releasing the mutex within a lock clause
+    - overall, this is not recommended for two reasons
+    - sometimes, a programmer may want to release a mutex in the middle of a lock clause to do some lower level operation, allowing the mutex to be used by other threads. this can be done with the lower-level (less advertised) operations acquire and release
+    - this is advised against, because the state of the monitor's data might have changed while the mutex was unlocked
+    - another advised-against practice is handing the mutex off to a thread that was forked inside of the thread originally holding the mutex. this forked thread would call "acquire", then "release" the mutex back to the parent when it is finished. apparently it is difficult to verify the correct functioning of the mutex
 
 ### Using a Condition Variable: Scheduling Shared Resources
-- 
+
+- using conditions is advisable when a programmer wants to scheulde multiple threads using a resource, and the simple one-at-a-time mutex locks are not sufficient. an example:
+    - suppose there is an unbounded buffer constructed from a linked list. a producer adds data to it, signals to blocked threads that it is finished, and multiple consumer threads take the data. a mutex protects the buffer and the condition variable
+    - a condition on the mutex accessed by the consumer (consumer mutex) can use a while loop to check if the buffer is nonempty. if it is, it can run a routine to pop the head.
+    - the consumer must check for the list to be nonempty. this is because even though the consumer thread can be awoken by a signal, other threads can operate on the buffer before the consumer thread can run. 
+    - this technique allows the thread to check locally, rather than globally (checking all other threads), if it has a reason to run. 
+    - this technique also allows for simple calls of 'signal' and 'broadcast' inside the producer, because extra wake-ups are benign. carefully coding to ensure that the correct threads are awoken is a performance concern, not a correctness one
+
+- using broadcast
+    - it doesn't matter if a thread is awoken with signal or broadcast if it has a check on the data inside the mutex
+    - using broadcast can simplify your program where the alternative would be adding multiple conditions to signal different threads, even if only one thread can operate at once. there is a slight performance cost, but the benefit is increased code simplicity
+    - broadcast can be used when multiple threads can make use of the resource at once
+    - broadcast is also useful when read/write locking a shared resource. multiple readers can operate at once, but only one writer can operate. this scheduling policy can be implemented by tracking a count variable. when any number of readers is reading, they each increment the count by 1. when there are no reads/writes, the count is 0. when there is an ongoing write, the count is -1. when the write finishes, it can broadcast to the blocked readers
+- spurious wake-ups
+    - using broadcast can result in spurious wake-ups. spurious wakeups occur when threads are awoken but cannot make useful progress and are thus moved to the scheduler's block queue. it is expensive to spend time in the scheduler. for instance, a broadcast might wake both readers and writers. if the readers access the mutex first, then the writer must be blocked until the readers are finished (recall that read/write as mutually exclusive)
+    - one way to address this is to broadcast availability to either readers OR writers, by using a condition variable identifying one or the other
+- spurious lock conflicts
+    - a signal placed inside of a lock clause (mutex) can still cause the receiver to go on the block because the calling thread still has a hold on the mutex. as stated before, being in the scheduler queue is expensive. a technique to mitigate this is to place the signal/broadcast after the lock clause.
+    - using broadcast can cause multiple readers to block while the mutex is being held (because only one reader at a time can update count before reading). the solution is to have an individual reader update count inside the mutex, then outside the mute signal to the next reader
+
+- starvation
+    - oftimetimes, the scheduler processes the blocked threads on a FIFO basis. however, you as the programmer must sometimes assign priority yourself. for instance, there may be multiple readers on the block for a mutex, and a write may be placed at the end of the block (and processed last, or never if the readers are added to the queue). you might want to give higher priority to writes when they arrive. to do this, keep track of the writers with a writecount variable. if the writecount is greater than 0, signal the write with a condition, wait the reader, allow writer to finish, then allow the reader to update the reader count and proceed with reading
+
+- complexity
+    - it is always worth considering whether the potential cost of ignoring the problem is worth writing a more complex program. factors to consider:
+        - performance characteristics of thread implementation
+        - whether using a multi-processor
+        - expected load on resource
+    - in particular, if the resource is mostly not in use, then the performance effects will generally not be a problem and you should use the simplest coding style
+
+- deadlock (nested monitor problem)
+    - to mitigate this, require that threads acquire resources in a specific order
+    - a nested lock inside a routine can cause a deadlock. given that an outer and inner mutex, if the outer unlock depends on the completion of the inner lock, but the inner lock calls the outer lock, there will be a deadlock
+    - it is generally risk to call a lock when holding onto a lock already, unless you understand the conditions for which the called procedure might block
+    - a solution is to unlock the mutex before calling down, but this has its own dangers. a better solution is to end the lock before calling down
 
 ### Using Fork: Working in Parallel
-- 
+Threads are used to complete multiple tasks at once, such as a main computation, writing output to a file, waiting for/responding to user input, cleaning up a data structure
 
+If the program is interacting with a human user, it should be responsive even when working on a request. Responsiveness can be achieved with extra threads. It is also possible to take user input and perform the processing synchronously (in a single thread), although this is best suited to processes that execute quickly
+
+Forking a thread to process user input should be done cautiously, because sometimes the user input has changed since the thread was initiated
+
+Remote procedure calls automatically invoke a separate thread for each incoming client request
+
+multiple threads can be used for other communication paradigms, such as in teh case of TCP. each incoming connection should probably be given a separate thread. or, a client program that doesn't need to wait for a server reply to proceed can handle that request in a separate thread
+
+
+Tips on when and what to fork:
+- pipelining 
+    - like an assembly line: thread A hands off work to B which hands off work to C
+    - the between threads, the work is stored in unbounded buffers
+    - the three threads act in parallel except when they synchronously receive input from the preceding one
+    - can achieve almost linear speed up and can utilize a multi-processor
+    - the number of stages in the pipeline is the number of threads (assembly workers)
+    - the ideal is that the stages perform equal amounts of work to avoid bottlenecking
+    - the amount of threads/stages determines the amount of concurrency. 
+- impact of your environment
+    - environment should support multi-threading
+    - understand cost of:
+        - creating a thread
+        - keeping a blocked thread in existence
+        - context switch
+        - lock clause when the mutex is not locked
+- potential problems of adding threads
+    - adding threads that are ready to run may cause program to run slower
+        - having more threads than processors
+            - thread schedulers are quite slow at making thread rescheduling decisions, when all the processors are being used
+            - many threads are likelier to conflict over shared resources than fewer threads
+    - threads added to build structure in the program (driving slow devices, responding to mouse clicks speedily, responding to RPC invocations) do not tend to have these conflicts, but threads added for performance (performing multiple actions in parallel, deferring work, or utilizing multi-processors) can
+    - expense of having threads blocked on condition variables is generally less significant. there are often 50-hundreds of blocked threads at SRC. the resources used here are:
+        - scheduler memory
+        - thread stack
+    - thread creation and termination facilities are not cheap, so use them sparingly
+        - don't fork small computations on a separate thread
+        - a useful baseline for thread creation cost is the smallest computation for which it is profitable to fork a thread
+        
 ### Using Alert: Diverting the Flow of Control
-- 
+- there are times when threads are aborted. for example, the computation may be taking too long and the user hits cancel or a parallel thread has completed the calculation first
+- the convention at SRC is to use TestAlerts periodically on long computations, and use AlertWaits on long-term waits. using this convention allows the user of the program to eventually regain control of the application.
+- another convention at SRC is to only alert threads that you have forked
+- the drawback of alerts is that they make code harder to read and harder to verify the correctness of using local inspection
+- an alternative to using alerts is to use conditions to trigger signal waiting threads' condition variables
+- alerts can also be used when it's not clear what the thread is hanging on
 
 ### Additional Techniques
-- 
+these are less-obvious techniques for using threads
+
+- up-calls
+    - progammers often build their programs on layered abstractions. high level abstractions only call lower level ones, and abstractions on the same layer do not call each other. all actions are initiated at the top level.
+    - this abstraction is not satisfactory when actions that affect high-level abstractions can be initiated at a low layer in your system, such as on the receiving side of network communications. other examples include user input and spontaneous state changes in peripheral devices such as disks and tapes
+        - in networking, the thread that wishes to receive data from its transport layer connection cannot be the thread that dispatches an incoming ethernet packet since the ethernet packet might belong to a different connection, different protocol (UDP vs TCP), or different protocol family (DECnet instead of IP)
+        - implementers of this layering for packet reception have uniformly enconutered bad performance due to the cost of context switches
+    - the up-call abstraction has threads that receive at the lower level (data link layer), which calls up to the network layer, where it dispatches and calls up to the transport layer, where there is a final dispatch to the appropriate connection. some systems can have this abstraction extend up to the applicatoin layer
+        - benefit of this approach is high performance - no unecessary context switches. all the top-performing network implementations are structured this way
+    - drawback of this approach is the complexity. each layer now has an up-call interface in addition to a down-call interface. 
+    - additional drawback is that mutex deadlock violations are likelier because an uup-calling thread can violate the partial order rule for locking mutexes (when trying to mitigate deadlocks)
+        - to avoid this, general advice is to avoid holding a mutex while making an up-call, which is easier said than done
+
+- version stamps
+    - sometimes, data coming from a thread/cache can be invalidated by the time it is actually used. maybe this is due to hardware problems or because the volume has been removed and replaced
+    - using a version stamp can help the program validate that the data it is using is still valid. a counter is associated with the data, which counts how many times the data has been modified. the data and its counter are cached at the higher levels. when a lower level call on a thread is made, it can check its current version of the data/count against the data/count in the cache. if it is different, it raises an exception to the higher level
+
+- work crews
+    - "an embarassment of parallelism" is described as a situation in which a program is structured to have vastly more concurrency than can be efficiently handled by hardware
+        - too many open threads means the scheduler becomes inefficient
+        - can also introduce numerous lock conflicts
+        - too many stacks exhausts the memory
+    - there are two ideas to address extraneous forks
+        - create a fixed number of threads to address enqueued requests for asynchronous activity
+        - implement fork in such a way that it defers creating a new thread until a processor is available to run it
 
 ### Building Your Program
-- 
+- better to start with a correct program and make it efficient than to start with an efficient program and make it correct
+- how to know if concurrency implementation has succeeded?
+    - concurrency affects interfaces to library packages
+    - ensure all entry points can be called by multiple threads simultaneously, even if it means that each procedure locks a central mutex
+    - results must NOT be returned in global variables or global statically allocated storage
+    - calls should not return until results are available (synchronous)
+        - if caller wants to do other work in the meantime, they should call other threads
+    - follow these guidelines even if there are no multi-threaded clients of the interface to avoid problems in the future
+- program must be correct. protect the data with mutexes and recheck conditions after returning from wait
+    - associate each piece of data with only one mutex
+    - restest the boolean expression in the wait condition after returning from wait
+- program should eventually produce an answer - debug 
+    - deadlocks are detectable with a symbolic debugger - it should enumerate each thread and display each thread's stack contents. the debugger should allow the user to filter threads by some criteria such as having a stack frame in a particular module or finding all threads blocked on a mutex or condition variable. some might even display which thread is holding a particular mutex
+- program should be efficient (makes use of available resources to produce answer quickly). measuring performance involves
+    - statistics on lock conflicts (how often threads blcok on a mutex, how long they typically have to wait)
+    - statistics on concurrency levels (average number of threads ready to execute in the program, what percentage of time were N threads ready)
+- better to build a correct program and improve its efficiency than to build an efficient program and improve its correctness
 
 ### Concluding Remarks
-- 
+- writing concurrent programs requires a system that provides good primitives and suitable libraries, basic caution, an armory of useful techniques, and an understanding of the common pitfalls
+
+## Operating Systems: Three Easy Pieces (OSTEP) Chapter 1 & 2
+- up until now, maybe my understanding of how programs run has operated under the von neumann model: a processor fetches an instruction from memory, decodes it, executes it, and moves onto the next instruction, and on and on, until the program completes
+- this book will expose me to the idea that while a program is running, other processes are also going on in the background, all with the goal of making the system "easy to use" (easy to use for whom?)
+- as it turns out, the operating system has a variety of system calls that make it easy for the programmer to interact with the hardware
+- a system call is an OS function that allows the programmers to work with abstractions/virtualizations of the underlying hardware. these virtualizations allow the details of the hardware to be abstracted away so the programmer can focus on orchestrating the computer's tasks to perform a higher-level task. the operating system is sometimes referred to as a virtual machine. the set of these os functions is called the standard library.
+- virtualization allows so many different programs to run and access the underlying hardware that operating systems need to manage those resources efficently. so it is also known as a resource manager.
+- for instance, the os can virtualize many different CPUs from one/handful of CPU, allowing many different programs to run
+- but how does the CPU decide which process to run and when? policies govern the mechanisms that underly the process. 
+- another example of virtualization is virtualized memory. memory can be understood as a contiguous block of bytes that can be read/written by accessing the address of the byte. when the os virtualizes memory, it gives each process its own portion of the physical memory hardware to work on.

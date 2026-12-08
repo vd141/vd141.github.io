@@ -12,7 +12,15 @@ This is a curated scrapbook of some things I am consuming. Inspirations, if you 
 
 - [Shreyans Bhansali's website](https://shreyans.org/)
 
+- [Peng Qi's website](https://qipeng.me/)
+
+- [Thomas Wolf's website](https://thomwolf.io/)
+
+- [Gregory Gundersen's website](https://gregorygundersen.com/)
+
 ## Consumed
+- [What do Industry Researchers Do Part 1 -- How to choose a team](https://qipeng.me/blog/what-do-industry-researchers-do-part-1/)
+    - This was a great read about how to evaluate future teams/companies I am interested in. I finished this post feeling very inspired. Definitely worth revisiting as I have more coffee chats and start interviewing in the future.
 - [The Connections That Turned a Precocious Teen Into the Fallen ‘Nostradamus of AI’](https://www.wsj.com/tech/ai/situational-awareness-leopold-aschenbrenner-ai-fund-4dbb00a4?mod=hp_lead_pos7)
     - This is where I first became aware of Leopold Aschenbrenner. Since then, I've been having a lot of fun reading through the thought pieces he and his friends have created.
 - [What I learned at Venmo](https://shreyans.org/venmo)
@@ -33,7 +41,7 @@ This is a curated scrapbook of some things I am consuming. Inspirations, if you 
     - I played around with NFTs and cryptocurrencies during the COVID pandemic, along with a few of my college friends. I often wondered what the Web3 hype was all about and struggled to answer that question. Years later, I came across this piece which directly addresses some web3 concerns. The analysis counters claims made by some web3 evangelists.
 
 ## To be Consumed
-
+- [How to Tell If Your AI Truly Generalizes](https://qipeng.me/blog/ai-generalization/)
 - [How to make friends over the internet](https://guzey.com/how-to-make-friends-over-the-internet/)
 - [Writing advice](https://guzey.com/writing-advice/)
 - [Steve Yegge's Google Platform Rant](https://gist.github.com/chitchcock/1281611)
